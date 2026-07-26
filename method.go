@@ -3,6 +3,7 @@ package mock
 import (
 	"errors"
 	"net/http"
+	"reflect"
 	"strings"
 	"time"
 
@@ -296,6 +297,14 @@ func (m *Method[S]) freeze(ctx methodContext, method string, schema S) (operatio
 		if err := validateFieldPaths(c.responseFields); err != nil {
 			errs = append(errs, err)
 		}
+		if err := validateFakePoliciesForType(responseValueType(c.value), c.fakerPolicies); err != nil {
+			errs = append(errs, configErr(method, ctx.pattern, c.name, err.Error()))
+		}
+		if len(c.fakerPolicies) == 0 {
+			if err := validateFakePoliciesForType(responseValueType(c.value), m.fakerPolicies); err != nil {
+				errs = append(errs, configErr(method, ctx.pattern, c.name, err.Error()))
+			}
+		}
 
 		unconditional := c.isDefault || len(c.predicates) == 0
 		if unconditional && i != len(m.cases)-1 {
@@ -413,4 +422,14 @@ func cloneMiddleware(m []DeliveryMiddleware) []DeliveryMiddleware {
 	out := make([]DeliveryMiddleware, len(m))
 	copy(out, m)
 	return out
+}
+
+func responseValueType(v any) reflect.Type {
+	if v == nil {
+		return nil
+	}
+	if typed, ok := v.(fakeTypeCarrier); ok {
+		return typed.fakeResultType()
+	}
+	return reflect.TypeOf(v)
 }

@@ -33,6 +33,11 @@ type Config struct {
 	// Docs configures OpenAPI/documentation serving. Disabled by default.
 	Docs Docs
 
+	// Faker is the server-level fake-data default, used only for an
+	// operation/case that declared no Fake(...) policy of its own.
+	// Disabled by default.
+	Faker FakerConfig
+
 	// Focus, if non-empty, compiles only cases/operations whose tags
 	// intersect it. Rejected in production mode.
 	Focus []string

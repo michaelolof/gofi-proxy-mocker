@@ -8,11 +8,12 @@ import (
 )
 
 // serverRuntime is the shared, read-only context every compiled operation's
-// handler closes over: where a miss goes, and how a schema-validation
-// failure is classified.
+// handler closes over: where a miss goes, how a schema-validation failure
+// is classified, and the server-level fake-data default.
 type serverRuntime struct {
 	fallback         Fallback
 	validationPolicy ValidationErrorPolicy
+	faker            FakerConfig
 }
 
 // registerOperation installs exactly one gofi handler for def. gofi's own
@@ -78,8 +79,45 @@ func (rt *serverRuntime) handler(def *operationDefinition) gofi.HandlerFunc {
 		if result.kind == resolutionMiss {
 			return rt.fallback.Serve(req, c)
 		}
+
+		if err := rt.applyFaker(&result); err != nil {
+			return err
+		}
 		return deliverResponse(c, result.response)
 	}
+}
+
+// applyFaker resolves any FakedValue wrapper in result.response.Value using
+// its own explicit policy if it has one, else the matched case's policy, its
+// operation's, or the server default — in that order. A plain (non-wrapped)
+// reply value is faked in place under the same fallback chain, so
+// Method[S].Fake/CaseBuilder.Fake affect ordinary Reply(...) values too, not
+// only ones explicitly wrapped in Faked(...). No policy anywhere in that
+// chain means no faker work at all.
+func (rt *serverRuntime) applyFaker(result *resolvedCase) error {
+	fallback := result.fakerPolicies
+	if len(fallback) == 0 && rt.faker.Enabled {
+		fallback = []FakePolicy{{Mode: rt.faker.Mode, Options: rt.faker.Options}}
+	}
+
+	if fr, ok := result.response.Value.(fakedResolver); ok {
+		resolved, err := fr.resolveFaked(rt.faker.Engine, fallback)
+		if err != nil {
+			return err
+		}
+		result.response.Value = resolved
+		return nil
+	}
+
+	if len(fallback) == 0 {
+		return nil
+	}
+	resolved, err := fakeMergeAny(result.response.Value, rt.faker.Engine, fallback)
+	if err != nil {
+		return err
+	}
+	result.response.Value = resolved
+	return nil
 }
 
 // deliverResponse waits out the resolved delay (if any), applies static

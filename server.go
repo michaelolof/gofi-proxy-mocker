@@ -16,10 +16,12 @@ type Address string
 
 // Server is a compiled, running (or runnable) mock API. Build one with New.
 type Server struct {
-	fs       *gofi.FasthttpServer
-	router   gofi.Router
-	ops      []operationDefinition
-	fallback Fallback
+	fs               *gofi.FasthttpServer
+	router           gofi.Router
+	ops              []operationDefinition
+	fallback         Fallback
+	validationPolicy ValidationErrorPolicy
+	faker            FakerConfig
 
 	mu       sync.Mutex
 	addr     Address
@@ -48,6 +50,9 @@ func New(config Config, routes ...Routes) (*Server, error) {
 	if fallback == nil {
 		fallback = defaultFallback()
 	}
+	if err := registerFakeProviders(config.Faker.Providers); err != nil {
+		return nil, err
+	}
 
 	fs := gofi.NewFasthttpServer()
 	router := fs.Router()
@@ -56,7 +61,7 @@ func New(config Config, routes ...Routes) (*Server, error) {
 	router.Configure(gofi.Config{MethodNotAllowed: &disabled})
 	router.Use(notFoundMiddleware(fallback))
 
-	rt := &serverRuntime{fallback: fallback, validationPolicy: config.ValidationErrors}
+	rt := &serverRuntime{fallback: fallback, validationPolicy: config.ValidationErrors, faker: config.Faker}
 	var errs []error
 	for i := range ops {
 		if err := registerOperation(router, &ops[i], rt); err != nil {
@@ -74,11 +79,13 @@ func New(config Config, routes ...Routes) (*Server, error) {
 	}
 
 	return &Server{
-		fs:       fs,
-		router:   router,
-		ops:      ops,
-		fallback: fallback,
-		addr:     Address(config.Address),
+		fs:               fs,
+		router:           router,
+		ops:              ops,
+		fallback:         fallback,
+		validationPolicy: config.ValidationErrors,
+		faker:            config.Faker,
+		addr:             Address(config.Address),
 	}, nil
 }
 
@@ -194,7 +201,7 @@ func (s *Server) Mount(router gofi.Router, options ...MountOption) error {
 		router.Use(notFoundMiddleware(s.fallback))
 	}
 
-	rt := &serverRuntime{fallback: s.fallback}
+	rt := &serverRuntime{fallback: s.fallback, validationPolicy: s.validationPolicy, faker: s.faker}
 	var errs []error
 	for i := range s.ops {
 		if err := registerOperation(router, &s.ops[i], rt); err != nil {

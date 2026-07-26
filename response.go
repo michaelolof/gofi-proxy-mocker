@@ -49,6 +49,12 @@ type resolvedCase struct {
 	operation OperationMatch
 	caseMatch CaseMatch
 	response  ResponseValue
+
+	// fakerPolicies is the matched case's Fake(...) policy, or the
+	// operation's if the case set none. Empty means neither declared one;
+	// the caller (which knows the server-level default, if any) decides
+	// what that means.
+	fakerPolicies []FakePolicy
 }
 
 // resolveOperation walks def's cases in frozen declaration order against
@@ -75,11 +81,17 @@ func resolveOperation(def *operationDefinition, req *Request, bound any) (resolv
 		}
 		rv.Value = reflectutil.Clone(rv.Value)
 
+		fakerPolicies := c.fakerPolicies
+		if len(fakerPolicies) == 0 {
+			fakerPolicies = def.fakerPolicies
+		}
+
 		return resolvedCase{
-			kind:      resolutionMatch,
-			operation: OperationMatch{Method: def.key.method, Pattern: def.key.pattern, ID: def.info.ID, Tags: def.info.Tags},
-			caseMatch: CaseMatch{Name: c.name, Tags: c.tags},
-			response:  rv,
+			kind:          resolutionMatch,
+			operation:     OperationMatch{Method: def.key.method, Pattern: def.key.pattern, ID: def.info.ID, Tags: def.info.Tags},
+			caseMatch:     CaseMatch{Name: c.name, Tags: c.tags},
+			response:      rv,
+			fakerPolicies: fakerPolicies,
 		}, nil
 	}
 	return resolvedCase{kind: resolutionMiss}, nil
