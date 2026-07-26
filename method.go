@@ -297,6 +297,14 @@ func (m *Method[S]) freeze(ctx methodContext, method string, schema S) (operatio
 		if err := validateFieldPaths(c.responseFields); err != nil {
 			errs = append(errs, err)
 		}
+		if err := validateResponseFieldPolicyForType(responseValueType(c.value), fieldPolicyFromPaths(c.responseFields)); err != nil {
+			errs = append(errs, configErr(method, ctx.pattern, c.name, err.Error()))
+		}
+		if len(c.responseFields) == 0 {
+			if err := validateResponseFieldPolicyForType(responseValueType(c.value), fieldPolicyFromPaths(m.responseFields)); err != nil {
+				errs = append(errs, configErr(method, ctx.pattern, c.name, err.Error()))
+			}
+		}
 		if err := validateFakePoliciesForType(responseValueType(c.value), c.fakerPolicies); err != nil {
 			errs = append(errs, configErr(method, ctx.pattern, c.name, err.Error()))
 		}
@@ -328,7 +336,7 @@ func (m *Method[S]) freeze(ctx methodContext, method string, schema S) (operatio
 		info:           cloneOperation(m.info),
 		cases:          cases,
 		middleware:     append(cloneMiddleware(ctx.middleware), m.middleware...),
-		responseFields: fieldPolicy{paths: cloneStrings(m.responseFields)},
+		responseFields: fieldPolicyFromPaths(cloneStrings(m.responseFields)),
 		fakerPolicies:  append([]FakePolicy{}, m.fakerPolicies...),
 	}, nil
 }

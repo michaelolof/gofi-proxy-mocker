@@ -49,6 +49,7 @@ type resolvedCase struct {
 	operation OperationMatch
 	caseMatch CaseMatch
 	response  ResponseValue
+	fields    fieldPolicy
 
 	// fakerPolicies is the matched case's Fake(...) policy, or the
 	// operation's if the case set none. Empty means neither declared one;
@@ -86,11 +87,14 @@ func resolveOperation(def *operationDefinition, req *Request, bound any) (resolv
 			fakerPolicies = def.fakerPolicies
 		}
 
+		fields := effectiveFieldPolicy(def.responseFields, fieldPolicyFromPaths(c.responseFields))
+
 		return resolvedCase{
 			kind:          resolutionMatch,
 			operation:     OperationMatch{Method: def.key.method, Pattern: def.key.pattern, ID: def.info.ID, Tags: def.info.Tags},
 			caseMatch:     CaseMatch{Name: c.name, Tags: c.tags},
 			response:      rv,
+			fields:        fields,
 			fakerPolicies: fakerPolicies,
 		}, nil
 	}

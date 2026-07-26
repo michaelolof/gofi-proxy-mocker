@@ -14,6 +14,7 @@ type serverRuntime struct {
 	fallback         Fallback
 	validationPolicy ValidationErrorPolicy
 	faker            FakerConfig
+	responseFields   ResponseFields
 }
 
 // registerOperation installs exactly one gofi handler for def. gofi's own
@@ -83,6 +84,9 @@ func (rt *serverRuntime) handler(def *operationDefinition) gofi.HandlerFunc {
 		if err := rt.applyFaker(&result); err != nil {
 			return err
 		}
+		if err := rt.applyResponseFields(req, &result); err != nil {
+			return err
+		}
 		return deliverResponse(c, result.response)
 	}
 }
@@ -117,6 +121,37 @@ func (rt *serverRuntime) applyFaker(result *resolvedCase) error {
 		return err
 	}
 	result.response.Value = resolved
+	return nil
+}
+
+func (rt *serverRuntime) applyResponseFields(req *Request, result *resolvedCase) error {
+	cfg := rt.responseFields
+	if !cfg.Enabled {
+		return nil
+	}
+
+	values := req.Headers.Values(cfg.Header)
+	if len(values) == 0 {
+		return nil
+	}
+	if len(values) > 1 {
+		return badFieldHeader(fmt.Sprintf("%s must appear at most once", cfg.Header))
+	}
+	raw := []byte(values[0])
+	if len(raw) > cfg.MaxBytes {
+		return badFieldHeader(fmt.Sprintf("%s exceeds the %d-byte limit", cfg.Header, cfg.MaxBytes))
+	}
+
+	decoded, err := decodeFieldHeader(raw)
+	if err != nil {
+		return badFieldHeader(fmt.Sprintf("%s is invalid JSON: %v", cfg.Header, err))
+	}
+
+	patched, err := applyResponseFieldPatch(result.response.Value, result.fields, decoded)
+	if err != nil {
+		return badFieldHeader(err.Error())
+	}
+	result.response.Value = patched
 	return nil
 }
 

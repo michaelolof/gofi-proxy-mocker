@@ -1,10 +1,38 @@
 package mock
 
+import (
+	"net/http"
+	"time"
+)
+
 // DeliveryContext carries the resolved response and match identity through
-// the delivery middleware chain. Its fields are filled in once the resolver
-// and delivery pipeline exist; only the type shape is fixed here so route
-// declarations can reference it.
-type DeliveryContext struct{}
+// the delivery middleware chain.
+type DeliveryContext struct {
+	Request   *Request
+	Operation OperationMatch
+	Case      CaseMatch
+	Response  *ResponseValue
+	Fields    map[string]any
+}
+
+func (c *DeliveryContext) Wait(duration time.Duration) error {
+	if c == nil || c.Request == nil {
+		return nil
+	}
+	return waitDelay(c.Request.Context, duration)
+}
+
+func (c *DeliveryContext) SendRaw(status int, headers http.Header, body []byte) error {
+	return nil
+}
+
+func (c *DeliveryContext) CloseConnection() error {
+	return nil
+}
+
+func (c *DeliveryContext) Hang() error {
+	return nil
+}
 
 // DeliveryNext continues the delivery middleware chain.
 type DeliveryNext func(*DeliveryContext) error

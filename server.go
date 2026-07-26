@@ -22,6 +22,7 @@ type Server struct {
 	fallback         Fallback
 	validationPolicy ValidationErrorPolicy
 	faker            FakerConfig
+	responseFields   ResponseFields
 
 	mu       sync.Mutex
 	addr     Address
@@ -35,6 +36,15 @@ type Server struct {
 // its own standalone gofi router, fully registered and ready for Listen or
 // Start; New never binds a socket itself.
 func New(config Config, routes ...Routes) (*Server, error) {
+	var err error
+	config.ResponseFields, err = normalizeResponseFieldsConfig(config.ResponseFields)
+	if err != nil {
+		return nil, err
+	}
+	if config.Production && config.ResponseFields.Enabled {
+		return nil, configFieldErr("responseFields", "Config.ResponseFields must be disabled in production mode")
+	}
+
 	r := newRegistry()
 	r.add(routes...)
 	ops, err := r.freeze(freezeOptions{
@@ -61,7 +71,12 @@ func New(config Config, routes ...Routes) (*Server, error) {
 	router.Configure(gofi.Config{MethodNotAllowed: &disabled})
 	router.Use(notFoundMiddleware(fallback))
 
-	rt := &serverRuntime{fallback: fallback, validationPolicy: config.ValidationErrors, faker: config.Faker}
+	rt := &serverRuntime{
+		fallback:         fallback,
+		validationPolicy: config.ValidationErrors,
+		faker:            config.Faker,
+		responseFields:   config.ResponseFields,
+	}
 	var errs []error
 	for i := range ops {
 		if err := registerOperation(router, &ops[i], rt); err != nil {
@@ -85,6 +100,7 @@ func New(config Config, routes ...Routes) (*Server, error) {
 		fallback:         fallback,
 		validationPolicy: config.ValidationErrors,
 		faker:            config.Faker,
+		responseFields:   config.ResponseFields,
 		addr:             Address(config.Address),
 	}, nil
 }
@@ -201,7 +217,12 @@ func (s *Server) Mount(router gofi.Router, options ...MountOption) error {
 		router.Use(notFoundMiddleware(s.fallback))
 	}
 
-	rt := &serverRuntime{fallback: s.fallback, validationPolicy: s.validationPolicy, faker: s.faker}
+	rt := &serverRuntime{
+		fallback:         s.fallback,
+		validationPolicy: s.validationPolicy,
+		faker:            s.faker,
+		responseFields:   s.responseFields,
+	}
 	var errs []error
 	for i := range s.ops {
 		if err := registerOperation(router, &s.ops[i], rt); err != nil {

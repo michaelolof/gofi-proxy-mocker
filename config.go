@@ -1,5 +1,10 @@
 package mock
 
+import (
+	"net/http"
+	"strings"
+)
+
 // ValidationErrorPolicy controls what happens when gofi's own schema
 // binding/validation fails for a matched route.
 type ValidationErrorPolicy int
@@ -17,6 +22,34 @@ const (
 	ValidationErrorFallback
 )
 
+// ResponseFields configures request-header-driven patching of selected
+// response body fields for interactive local testing.
+type ResponseFields struct {
+	Enabled  bool
+	Header   string
+	MaxBytes int
+}
+
+const (
+	defaultResponseFieldsHeader   = "X-Mock-Fields"
+	defaultResponseFieldsMaxBytes = 8 << 10
+)
+
+func normalizeResponseFieldsConfig(cfg ResponseFields) (ResponseFields, error) {
+	header := strings.TrimSpace(cfg.Header)
+	if header == "" {
+		header = defaultResponseFieldsHeader
+	}
+	cfg.Header = http.CanonicalHeaderKey(header)
+	if cfg.Header == "" {
+		return cfg, configFieldErr("responseFields", "header name must not be empty")
+	}
+	if cfg.MaxBytes <= 0 {
+		cfg.MaxBytes = defaultResponseFieldsMaxBytes
+	}
+	return cfg, nil
+}
+
 // Config configures a standalone server or an advanced Mount.
 type Config struct {
 	// Address is the bind address for Listen (e.g. ":4000"). Start ignores
@@ -32,6 +65,10 @@ type Config struct {
 
 	// Docs configures OpenAPI/documentation serving. Disabled by default.
 	Docs Docs
+
+	// ResponseFields configures request-header-driven patching of selected
+	// response Body fields. Disabled by default.
+	ResponseFields ResponseFields
 
 	// Faker is the server-level fake-data default, used only for an
 	// operation/case that declared no Fake(...) policy of its own.
