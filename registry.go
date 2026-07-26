@@ -32,10 +32,10 @@ type caseDefinition struct {
 	// evaluate runs every predicate for this case, in declaration order,
 	// short-circuiting on the first false or error. bound is always the
 	// *S pointer this case's schema type was declared against.
-	evaluate func(bound any) (bool, error)
+	evaluate func(req *Request, bound any) (bool, error)
 
 	// respond resolves this case's reply against the bound schema.
-	respond func(bound any) (status int, value any, err error)
+	respond func(bound any) (ResponseValue, error)
 }
 
 // operationDefinition is one compiled, frozen HTTP operation: one method,

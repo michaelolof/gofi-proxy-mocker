@@ -136,25 +136,36 @@ type CaseBuilder[S any] struct {
 	headers        http.Header
 	delay          time.Duration
 
-	predicates []func(*S) (bool, error)
+	predicates []func(*Request, *S) (bool, error)
 
-	hasReply  bool
-	status    int
-	value     any
-	replyFunc func(*S) (any, error)
+	hasReply          bool
+	hasReplyResponse  bool
+	status            int
+	value             any
+	replyFunc         func(*S) (any, error)
+	replyResponseFunc func(*S) (ResponseValue, error)
 }
 
 // When adds a predicate over the bound schema. All predicates on one case
-// are ANDed and short-circuit in declaration order.
+// are ANDed and short-circuit in declaration order, interleaved with any
+// WhenE/WhenRequest predicates in the order they were declared.
 func (c *CaseBuilder[S]) When(predicate func(*S) bool) *CaseBuilder[S] {
-	c.predicates = append(c.predicates, func(s *S) (bool, error) { return predicate(s), nil })
+	c.predicates = append(c.predicates, func(_ *Request, s *S) (bool, error) { return predicate(s), nil })
 	return c
 }
 
 // WhenE adds an error-returning predicate. An error stops resolution for
 // this request rather than merely advancing to the next case.
 func (c *CaseBuilder[S]) WhenE(predicate func(*S) (bool, error)) *CaseBuilder[S] {
-	c.predicates = append(c.predicates, predicate)
+	c.predicates = append(c.predicates, func(_ *Request, s *S) (bool, error) { return predicate(s) })
+	return c
+}
+
+// WhenRequest adds a predicate over the raw request snapshot alongside the
+// bound schema. Use it for repeated query/header values, raw bytes, or
+// other patterns the typed schema doesn't expose.
+func (c *CaseBuilder[S]) WhenRequest(predicate func(*Request, *S) bool) *CaseBuilder[S] {
+	c.predicates = append(c.predicates, func(r *Request, s *S) (bool, error) { return predicate(r, s), nil })
 	return c
 }
 
@@ -172,6 +183,17 @@ func (c *CaseBuilder[S]) ReplyFunc(status int, response func(*S) (any, error)) *
 	c.status = status
 	c.replyFunc = response
 	c.value = nil
+	c.hasReply = true
+	return c
+}
+
+// ReplyResponse builds the full response — status, value, headers, and
+// delay — from the bound schema in one call. It is mutually exclusive with
+// this case's Headers/Delay builder methods: use one or the other, not
+// both, since ReplyResponse already owns every part of the response.
+func (c *CaseBuilder[S]) ReplyResponse(response func(*S) (ResponseValue, error)) *CaseBuilder[S] {
+	c.replyResponseFunc = response
+	c.hasReplyResponse = true
 	c.hasReply = true
 	return c
 }
@@ -236,7 +258,23 @@ func (m *Method[S]) freeze(ctx methodContext, method string, schema S) (operatio
 		}
 
 		if !c.hasReply {
-			errs = append(errs, configErr(method, ctx.pattern, c.name, "case has no Reply/ReplyFunc"))
+			errs = append(errs, configErr(method, ctx.pattern, c.name, "case has no Reply/ReplyFunc/ReplyResponse"))
+		}
+
+		if c.hasReplyResponse && (c.headers != nil || c.delay != 0) {
+			errs = append(errs, configErr(method, ctx.pattern, c.name,
+				"ReplyResponse already sets headers/delay; do not also call Headers/Delay on this case"))
+		}
+		if !c.hasReplyResponse && c.hasReply {
+			if c.status < 100 || c.status > 599 {
+				errs = append(errs, configErr(method, ctx.pattern, c.name, "status must be a valid HTTP status code (100-599)"))
+			}
+		}
+		if c.delay < 0 {
+			errs = append(errs, configErr(method, ctx.pattern, c.name, "delay must not be negative"))
+		}
+		if err := validateHeaderNames(c.headers); err != nil {
+			errs = append(errs, configErr(method, ctx.pattern, c.name, err.Error()))
 		}
 
 		if err := validateFieldPaths(c.responseFields); err != nil {
@@ -271,10 +309,13 @@ func (m *Method[S]) freeze(ctx methodContext, method string, schema S) (operatio
 }
 
 func compileCase[S any](c *CaseBuilder[S], unconditional bool) caseDefinition {
-	predicates := append([]func(*S) (bool, error){}, c.predicates...)
+	predicates := append([]func(*Request, *S) (bool, error){}, c.predicates...)
 	status := c.status
 	staticValue := c.value
 	replyFunc := c.replyFunc
+	replyResponseFunc := c.replyResponseFunc
+	headers := c.headers
+	delay := c.delay
 
 	return caseDefinition{
 		name:           c.name,
@@ -285,13 +326,13 @@ func compileCase[S any](c *CaseBuilder[S], unconditional bool) caseDefinition {
 		fakerPolicies:  append([]FakePolicy{}, c.fakerPolicies...),
 		headers:        cloneHeader(c.headers),
 		delay:          c.delay,
-		evaluate: func(bound any) (bool, error) {
+		evaluate: func(req *Request, bound any) (bool, error) {
 			s, ok := bound.(*S)
 			if !ok {
 				return false, configErr("", "", c.name, "bound schema type mismatch")
 			}
 			for _, p := range predicates {
-				ok, err := p(s)
+				ok, err := p(req, s)
 				if err != nil {
 					return false, err
 				}
@@ -301,18 +342,34 @@ func compileCase[S any](c *CaseBuilder[S], unconditional bool) caseDefinition {
 			}
 			return true, nil
 		},
-		respond: func(bound any) (int, any, error) {
+		respond: func(bound any) (ResponseValue, error) {
 			s, ok := bound.(*S)
 			if !ok {
-				return 0, nil, configErr("", "", c.name, "bound schema type mismatch")
+				return ResponseValue{}, configErr("", "", c.name, "bound schema type mismatch")
 			}
+			if replyResponseFunc != nil {
+				return replyResponseFunc(s)
+			}
+			value := staticValue
 			if replyFunc != nil {
 				v, err := replyFunc(s)
-				return status, v, err
+				if err != nil {
+					return ResponseValue{}, err
+				}
+				value = v
 			}
-			return status, staticValue, nil
+			return ResponseValue{Status: status, Value: value, Headers: cloneHeader(headers), Delay: delay}, nil
 		},
 	}
+}
+
+func validateHeaderNames(h http.Header) error {
+	for name := range h {
+		if strings.TrimSpace(name) == "" {
+			return errors.New("header name must not be empty")
+		}
+	}
+	return nil
 }
 
 func cloneOperation(o Operation) Operation {
