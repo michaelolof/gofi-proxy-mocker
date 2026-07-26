@@ -1,3 +1,225 @@
 package mock
 
-// Server: New, Listen, Start, Close, Mount, OpenAPISpec, and lifecycle state.
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net"
+	"strings"
+	"sync"
+
+	"github.com/michaelolof/gofi"
+)
+
+// Address is a bound server address, suitable for building client URLs.
+type Address string
+
+// Server is a compiled, running (or runnable) mock API. Build one with New.
+type Server struct {
+	fs       *gofi.FasthttpServer
+	router   gofi.Router
+	ops      []operationDefinition
+	fallback Fallback
+
+	mu       sync.Mutex
+	addr     Address
+	listener net.Listener
+	started  bool
+	closed   bool
+	serveErr error
+}
+
+// New validates and freezes routes into a Server. The returned Server owns
+// its own standalone gofi router, fully registered and ready for Listen or
+// Start; New never binds a socket itself.
+func New(config Config, routes ...Routes) (*Server, error) {
+	r := newRegistry()
+	r.add(routes...)
+	ops, err := r.freeze(freezeOptions{
+		basePath:   config.BasePath,
+		focus:      config.Focus,
+		production: config.Production,
+	})
+	if err != nil {
+		return nil, err
+	}
+
+	fallback := config.Fallback
+	if fallback == nil {
+		fallback = defaultFallback()
+	}
+
+	fs := gofi.NewFasthttpServer()
+	router := fs.Router()
+
+	disabled := false
+	router.Configure(gofi.Config{MethodNotAllowed: &disabled})
+	router.Use(notFoundMiddleware(fallback))
+
+	rt := &serverRuntime{fallback: fallback, validationPolicy: config.ValidationErrors}
+	var errs []error
+	for i := range ops {
+		if err := registerOperation(router, &ops[i], rt); err != nil {
+			errs = append(errs, err)
+		}
+	}
+	if len(errs) > 0 {
+		return nil, errors.Join(errs...)
+	}
+
+	if config.Docs.Enabled {
+		if err := registerDocs(router, config.Docs, ops); err != nil {
+			return nil, err
+		}
+	}
+
+	return &Server{
+		fs:       fs,
+		router:   router,
+		ops:      ops,
+		fallback: fallback,
+		addr:     Address(config.Address),
+	}, nil
+}
+
+// Listen binds Config.Address (or its default) and blocks until the server
+// stops or fails.
+func (s *Server) Listen() error {
+	s.mu.Lock()
+	if s.started {
+		s.mu.Unlock()
+		return errors.New("mock: server already started")
+	}
+	s.started = true
+	addr := listenAddr(string(s.addr))
+	s.mu.Unlock()
+
+	return s.fs.Listen(addr)
+}
+
+// Start binds an address (ephemeral if Config.Address requests port 0 or is
+// empty), serves it in the background, and returns the actual bound
+// address. Use it in tests; use Listen for a long-running process.
+func (s *Server) Start() (Address, error) {
+	s.mu.Lock()
+	if s.started {
+		s.mu.Unlock()
+		return "", errors.New("mock: server already started")
+	}
+	if s.closed {
+		s.mu.Unlock()
+		return "", errors.New("mock: server already closed")
+	}
+
+	ln, err := net.Listen("tcp", listenAddr(string(s.addr)))
+	if err != nil {
+		s.mu.Unlock()
+		return "", fmt.Errorf("mock: listen: %w", err)
+	}
+
+	s.listener = ln
+	s.addr = Address(ln.Addr().String())
+	s.started = true
+	addr := s.addr
+	s.mu.Unlock()
+
+	go func() {
+		err := s.fs.ListenOnListener(ln)
+		s.mu.Lock()
+		// Shutdown/Close closing the listener produces an expected error
+		// here; only record it if we didn't ask for that.
+		if !s.closed && err != nil {
+			s.serveErr = err
+		}
+		s.mu.Unlock()
+	}()
+
+	return addr, nil
+}
+
+// Close idempotently shuts the server down, waiting for in-flight requests
+// or ctx's deadline, whichever comes first. Calling Close before Start/
+// Listen, or more than once, is safe and a no-op after the first call.
+func (s *Server) Close(ctx context.Context) error {
+	s.mu.Lock()
+	if s.closed {
+		s.mu.Unlock()
+		return nil
+	}
+	s.closed = true
+	started := s.started
+	s.mu.Unlock()
+
+	if !started {
+		return nil
+	}
+	return s.fs.ShutdownWithContext(ctx)
+}
+
+// ServeError returns the most recent unexpected error from a background
+// Start goroutine, if any. It is nil during normal operation and after a
+// clean Close.
+func (s *Server) ServeError() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.serveErr
+}
+
+// MountOption configures an advanced Mount call.
+type MountOption func(*mountOptions)
+
+type mountOptions struct {
+	globalFallback bool
+}
+
+// WithGlobalFallback makes Mount also install the mock fallback as global
+// 404/405 handling on the host router. Without it (the default), only
+// registered-route case misses reach the mock fallback; the host keeps
+// owning every unrelated 404/405.
+func WithGlobalFallback() MountOption {
+	return func(o *mountOptions) { o.globalFallback = true }
+}
+
+// Mount registers this Server's compiled operations onto an existing,
+// caller-owned gofi.Router — the advanced path for embedding mocks inside a
+// larger application. Mount never closes router; that remains the caller's
+// responsibility entirely.
+func (s *Server) Mount(router gofi.Router, options ...MountOption) error {
+	var opts mountOptions
+	for _, o := range options {
+		o(&opts)
+	}
+
+	if opts.globalFallback {
+		router.Use(notFoundMiddleware(s.fallback))
+	}
+
+	rt := &serverRuntime{fallback: s.fallback}
+	var errs []error
+	for i := range s.ops {
+		if err := registerOperation(router, &s.ops[i], rt); err != nil {
+			errs = append(errs, err)
+		}
+	}
+	return errors.Join(errs...)
+}
+
+// OpenAPISpec returns the OpenAPI document for this server's compiled
+// operations, independent of whether Docs.Enabled is set.
+func (s *Server) OpenAPISpec(opts ...gofi.DocsOptions) gofi.Docs {
+	var o gofi.DocsOptions
+	if len(opts) > 0 {
+		o = opts[0]
+	}
+	return gofi.OpenAPISpec(s.router, o)
+}
+
+func listenAddr(addr string) string {
+	if addr == "" {
+		return ":0"
+	}
+	if !strings.Contains(addr, ":") {
+		return ":" + addr
+	}
+	return addr
+}

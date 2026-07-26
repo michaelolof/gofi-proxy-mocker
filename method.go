@@ -5,6 +5,8 @@ import (
 	"net/http"
 	"strings"
 	"time"
+
+	"github.com/michaelolof/gofi"
 )
 
 // Operation describes an HTTP operation for documentation and inspection.
@@ -36,7 +38,21 @@ func (v methodValue[S]) compile(ctx methodContext) (operationDefinition, error) 
 	}
 	m := &Method[S]{}
 	v.configure(m)
-	return m.freeze(ctx, v.method, v.schema)
+	def, err := m.freeze(ctx, v.method, v.schema)
+	if err != nil {
+		return operationDefinition{}, err
+	}
+
+	// Built here, not inside Method[S].freeze: this is the one place S is
+	// still known by the compiler, and gofi.ValidateAndBind[S] needs that
+	// compile-time type parameter. Everything else about resolution stays
+	// framework-agnostic; only binding needs gofi at all.
+	def.newSchema = func() any { return new(S) }
+	def.bind = func(c gofi.Context) (any, error) {
+		return gofi.ValidateAndBind[S](c)
+	}
+
+	return def, nil
 }
 
 // GET declares a GET operation. schema is a value only for clean generic

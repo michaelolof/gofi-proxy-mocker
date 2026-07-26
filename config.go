@@ -1,4 +1,47 @@
 package mock
 
-// Config, server-level options: address, base path, fallback, docs,
-// behaviors, response fields, middleware, faker, focus, and production mode.
+// ValidationErrorPolicy controls what happens when gofi's own schema
+// binding/validation fails for a matched route.
+type ValidationErrorPolicy int
+
+const (
+	// ValidationErrorReturn returns gofi's validation error as-is: the
+	// safe default. A malformed request never silently reaches fallback.
+	ValidationErrorReturn ValidationErrorPolicy = iota
+
+	// ValidationErrorFallback treats a request validation failure (bad or
+	// missing client input, not a programming/configuration error) as a
+	// mock miss and hands it to the configured Fallback. Meant for partial
+	// mocking, where "the request doesn't look like what this operation
+	// expects" should proxy through rather than fail locally.
+	ValidationErrorFallback
+)
+
+// Config configures a standalone server or an advanced Mount.
+type Config struct {
+	// Address is the bind address for Listen (e.g. ":4000"). Start ignores
+	// it and always binds an ephemeral port unless Address specifies one.
+	Address string
+
+	// BasePath is joined in front of every route pattern.
+	BasePath string
+
+	// Fallback serves any request that matches no case. Defaults to a safe
+	// local 404 that never dials out.
+	Fallback Fallback
+
+	// Docs configures OpenAPI/documentation serving. Disabled by default.
+	Docs Docs
+
+	// Focus, if non-empty, compiles only cases/operations whose tags
+	// intersect it. Rejected in production mode.
+	Focus []string
+
+	// Production rejects unsafe, request-controlled development features
+	// (starting with a non-empty Focus) with an accumulated error.
+	Production bool
+
+	// ValidationErrors selects what happens when gofi's schema validation
+	// fails for a matched route.
+	ValidationErrors ValidationErrorPolicy
+}

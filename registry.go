@@ -6,6 +6,8 @@ import (
 	"net/http"
 	"strings"
 	"time"
+
+	"github.com/michaelolof/gofi"
 )
 
 // operationKey uniquely identifies one HTTP operation: a normalized method
@@ -48,6 +50,15 @@ type operationDefinition struct {
 	middleware     []DeliveryMiddleware
 	responseFields fieldPolicy
 	fakerPolicies  []FakePolicy
+
+	// newSchema and bind close over this operation's concrete schema type
+	// S, captured once at the same compile step that produced this
+	// operationDefinition. newSchema returns a fresh *S (as any) for gofi's
+	// schema compiler; bind calls gofi.ValidateAndBind[S] against a live
+	// request. Both are nil for operationDefinitions built directly in
+	// tests that never register with gofi.
+	newSchema func() any
+	bind      func(c gofi.Context) (any, error)
 }
 
 // routeContext accumulates prefix/middleware while Routes values expand.
