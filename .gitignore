@@ -1,0 +1,20 @@
+plans
+gofi-proxy-mocker.code-workspace
+
+# Local-only multi-module workspace: points at a sibling gofi checkout that
+# won't exist on a clean clone or in CI. go.mod alone must always resolve a
+# real published gofi version; recreate go.work locally with `make workspace`
+# when developing against a sibling gofi checkout.
+go.work
+go.work.sum
+
+# Build/test artifacts
+*.test
+*.out
+coverage.txt
+
+# OS/editor
+.DS_Store
+.idea/
+
+internal/spike
