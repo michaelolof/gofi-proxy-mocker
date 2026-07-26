@@ -45,11 +45,12 @@ type CaseMatch struct {
 // match (even one whose Value is nil) from a miss; the two must never be
 // confused by callers.
 type resolvedCase struct {
-	kind      resolutionKind
-	operation OperationMatch
-	caseMatch CaseMatch
-	response  ResponseValue
-	fields    fieldPolicy
+	kind       resolutionKind
+	operation  OperationMatch
+	caseMatch  CaseMatch
+	response   ResponseValue
+	fields     fieldPolicy
+	fieldInput map[string]any
 
 	// fakerPolicies is the matched case's Fake(...) policy, or the
 	// operation's if the case set none. Empty means neither declared one;

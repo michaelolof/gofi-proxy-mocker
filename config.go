@@ -66,6 +66,10 @@ type Config struct {
 	// Docs configures OpenAPI/documentation serving. Disabled by default.
 	Docs Docs
 
+	// Middleware observes or mutates every matched response before final
+	// delivery, in declaration order.
+	Middleware []DeliveryMiddleware
+
 	// ResponseFields configures request-header-driven patching of selected
 	// response Body fields. Disabled by default.
 	ResponseFields ResponseFields

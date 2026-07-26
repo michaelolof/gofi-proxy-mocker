@@ -23,6 +23,7 @@ type Server struct {
 	validationPolicy ValidationErrorPolicy
 	faker            FakerConfig
 	responseFields   ResponseFields
+	middleware       []DeliveryMiddleware
 
 	mu       sync.Mutex
 	addr     Address
@@ -76,6 +77,7 @@ func New(config Config, routes ...Routes) (*Server, error) {
 		validationPolicy: config.ValidationErrors,
 		faker:            config.Faker,
 		responseFields:   config.ResponseFields,
+		middleware:       cloneMiddleware(config.Middleware),
 	}
 	var errs []error
 	for i := range ops {
@@ -101,6 +103,7 @@ func New(config Config, routes ...Routes) (*Server, error) {
 		validationPolicy: config.ValidationErrors,
 		faker:            config.Faker,
 		responseFields:   config.ResponseFields,
+		middleware:       cloneMiddleware(config.Middleware),
 		addr:             Address(config.Address),
 	}, nil
 }
@@ -222,6 +225,7 @@ func (s *Server) Mount(router gofi.Router, options ...MountOption) error {
 		validationPolicy: s.validationPolicy,
 		faker:            s.faker,
 		responseFields:   s.responseFields,
+		middleware:       cloneMiddleware(s.middleware),
 	}
 	var errs []error
 	for i := range s.ops {
