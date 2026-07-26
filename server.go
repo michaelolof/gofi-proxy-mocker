@@ -24,6 +24,7 @@ type Server struct {
 	faker            FakerConfig
 	responseFields   ResponseFields
 	middleware       []DeliveryMiddleware
+	behaviors        *behaviorRuntime
 
 	mu       sync.Mutex
 	addr     Address
@@ -45,6 +46,17 @@ func New(config Config, routes ...Routes) (*Server, error) {
 	if config.Production && config.ResponseFields.Enabled {
 		return nil, configFieldErr("responseFields", "Config.ResponseFields must be disabled in production mode")
 	}
+	config.BehaviorHeader, err = normalizeBehaviorHeader(config.BehaviorHeader)
+	if err != nil {
+		return nil, err
+	}
+	config.BehaviorSessionHeader, err = normalizeBehaviorSessionHeader(config.BehaviorSessionHeader)
+	if err != nil {
+		return nil, err
+	}
+	if config.Production && len(config.Behaviors) > 0 {
+		return nil, configFieldErr("behaviors", "Config.Behaviors must be disabled in production mode")
+	}
 
 	r := newRegistry()
 	r.add(routes...)
@@ -64,6 +76,10 @@ func New(config Config, routes ...Routes) (*Server, error) {
 	if err := registerFakeProviders(config.Faker.Providers); err != nil {
 		return nil, err
 	}
+	behaviors, err := newBehaviorRuntime(config.Behaviors, config.BehaviorHeader, config.BehaviorSessionHeader)
+	if err != nil {
+		return nil, err
+	}
 
 	fs := gofi.NewFasthttpServer()
 	router := fs.Router()
@@ -78,6 +94,7 @@ func New(config Config, routes ...Routes) (*Server, error) {
 		faker:            config.Faker,
 		responseFields:   config.ResponseFields,
 		middleware:       cloneMiddleware(config.Middleware),
+		behavior:         behaviors,
 	}
 	var errs []error
 	for i := range ops {
@@ -104,6 +121,7 @@ func New(config Config, routes ...Routes) (*Server, error) {
 		faker:            config.Faker,
 		responseFields:   config.ResponseFields,
 		middleware:       cloneMiddleware(config.Middleware),
+		behaviors:        behaviors,
 		addr:             Address(config.Address),
 	}, nil
 }
@@ -226,6 +244,7 @@ func (s *Server) Mount(router gofi.Router, options ...MountOption) error {
 		faker:            s.faker,
 		responseFields:   s.responseFields,
 		middleware:       cloneMiddleware(s.middleware),
+		behavior:         s.behaviors,
 	}
 	var errs []error
 	for i := range s.ops {
@@ -244,6 +263,13 @@ func (s *Server) OpenAPISpec(opts ...gofi.DocsOptions) gofi.Docs {
 		o = opts[0]
 	}
 	return gofi.OpenAPISpec(s.router, o)
+}
+
+func (s *Server) ResetBehaviorState() {
+	if s == nil || s.behaviors == nil {
+		return
+	}
+	s.behaviors.retry.reset()
 }
 
 func listenAddr(addr string) string {

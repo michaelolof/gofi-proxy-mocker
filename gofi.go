@@ -16,6 +16,7 @@ type serverRuntime struct {
 	faker            FakerConfig
 	responseFields   ResponseFields
 	middleware       []DeliveryMiddleware
+	behavior         *behaviorRuntime
 }
 
 // registerOperation installs exactly one gofi handler for def. gofi's own
@@ -56,7 +57,11 @@ func compileInfo(o Operation) gofi.Info {
 // specifically a request validation failure rather than a programming or
 // server-side error.
 func (rt *serverRuntime) handler(def *operationDefinition) gofi.HandlerFunc {
-	chain := chainDelivery(finalDeliveryNext, append(cloneMiddleware(rt.middleware), def.middleware...)...)
+	middleware := append(cloneMiddleware(rt.middleware), def.middleware...)
+	if rt.behavior != nil {
+		middleware = append(middleware, rt.behavior.middleware())
+	}
+	chain := chainDelivery(finalDeliveryNext, middleware...)
 	return func(c gofi.Context) error {
 		bound, err := def.bind(c)
 		if err != nil {

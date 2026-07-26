@@ -1,8 +1,11 @@
 package mock
 
 import (
+	"fmt"
+	"math"
 	"net/http"
 	"strings"
+	"time"
 )
 
 // ValidationErrorPolicy controls what happens when gofi's own schema
@@ -28,6 +31,55 @@ type ResponseFields struct {
 	Enabled  bool
 	Header   string
 	MaxBytes int
+}
+
+type Behaviors struct {
+	Failure *SyntheticFailure
+	Delay   *DelayBehavior
+	Timeout *TimeoutBehavior
+	Reset   *ResetBehavior
+	Flaky   *FlakyBehavior
+	Retry   *RetryBehavior
+}
+
+type SyntheticFailure struct {
+	Status  int
+	Headers http.Header
+	Value   any
+}
+
+type DelayBehavior struct {
+	Default time.Duration
+	Max     time.Duration
+}
+
+type TimeoutMode string
+
+const (
+	TimeoutHang  TimeoutMode = "hang"
+	TimeoutClose TimeoutMode = "close"
+)
+
+type TimeoutBehavior struct {
+	Mode  TimeoutMode
+	After time.Duration
+}
+
+type ResetBehavior struct{}
+
+type RandomSource interface {
+	Float64() float64
+}
+
+type FlakyBehavior struct {
+	Rate    float64
+	Failure *SyntheticFailure
+	Random  RandomSource
+}
+
+type RetryBehavior struct {
+	Count   int
+	Failure *SyntheticFailure
 }
 
 const (
@@ -66,6 +118,17 @@ type Config struct {
 	// Docs configures OpenAPI/documentation serving. Disabled by default.
 	Docs Docs
 
+	// Behaviors configures built-in header-driven fault behaviors by request
+	// path prefix. A nil/empty map disables them entirely.
+	Behaviors map[string]Behaviors
+
+	// BehaviorHeader names the control header for built-in fault behaviors.
+	// Empty defaults to X-Mock-Behavior.
+	BehaviorHeader string
+
+	// BehaviorSessionHeader optionally scopes retry state by a request header.
+	BehaviorSessionHeader string
+
 	// Middleware observes or mutates every matched response before final
 	// delivery, in declaration order.
 	Middleware []DeliveryMiddleware
@@ -90,4 +153,51 @@ type Config struct {
 	// ValidationErrors selects what happens when gofi's schema validation
 	// fails for a matched route.
 	ValidationErrors ValidationErrorPolicy
+}
+
+func normalizeBehaviorHeader(header string) (string, error) {
+	header = strings.TrimSpace(header)
+	if header == "" {
+		header = defaultBehaviorHeader
+	}
+	header = http.CanonicalHeaderKey(header)
+	if header == "" {
+		return "", configFieldErr("behaviorHeader", "header name must not be empty")
+	}
+	return header, nil
+}
+
+func normalizeBehaviorSessionHeader(header string) (string, error) {
+	header = strings.TrimSpace(header)
+	if header == "" {
+		return "", nil
+	}
+	header = http.CanonicalHeaderKey(header)
+	if header == "" {
+		return "", configFieldErr("behaviorSessionHeader", "header name must not be empty")
+	}
+	return header, nil
+}
+
+func validateSyntheticFailure(field string, failure *SyntheticFailure) error {
+	if failure == nil {
+		return nil
+	}
+	if failure.Status != 0 && (failure.Status < 100 || failure.Status > 599) {
+		return configFieldErr(field, "status must be a valid HTTP status code (100-599)")
+	}
+	if err := validateHeaderNames(failure.Headers); err != nil {
+		return configFieldErr(field, err.Error())
+	}
+	return nil
+}
+
+func validateFiniteRate(field string, rate float64) error {
+	if math.IsNaN(rate) || math.IsInf(rate, 0) {
+		return configFieldErr(field, "rate must be finite")
+	}
+	if rate < 0 || rate > 1 {
+		return configFieldErr(field, fmt.Sprintf("rate %.4g must be between 0 and 1", rate))
+	}
+	return nil
 }
