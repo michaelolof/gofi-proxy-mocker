@@ -24,7 +24,7 @@ func TestRegistry_DuplicateOperationDetection(t *testing.T) {
 
 	r := newRegistry()
 	r.add(usersA, usersB)
-	_, err := r.freeze(freezeOptions{})
+	_, _, err := r.freeze(freezeOptions{})
 	if err == nil || !strings.Contains(err.Error(), "duplicate registration") {
 		t.Fatalf("want a duplicate-registration error, got %v", err)
 	}
@@ -36,7 +36,7 @@ func TestRegistry_NoCasesIsInvalid(t *testing.T) {
 	}))
 	r := newRegistry()
 	r.add(rt)
-	_, err := r.freeze(freezeOptions{})
+	_, _, err := r.freeze(freezeOptions{})
 	if err == nil || !strings.Contains(err.Error(), "no cases") {
 		t.Fatalf("want a no-cases error, got %v", err)
 	}
@@ -49,7 +49,7 @@ func TestRegistry_DuplicateCaseNamesRejected(t *testing.T) {
 	}))
 	r := newRegistry()
 	r.add(rt)
-	_, err := r.freeze(freezeOptions{})
+	_, _, err := r.freeze(freezeOptions{})
 	if err == nil || !strings.Contains(err.Error(), "duplicate case name") {
 		t.Fatalf("want a duplicate-case-name error, got %v", err)
 	}
@@ -62,7 +62,7 @@ func TestRegistry_MultipleDefaultsRejected(t *testing.T) {
 	}))
 	r := newRegistry()
 	r.add(rt)
-	_, err := r.freeze(freezeOptions{})
+	_, _, err := r.freeze(freezeOptions{})
 	if err == nil || !strings.Contains(err.Error(), "only one Default") {
 		t.Fatalf("want a multiple-defaults error, got %v", err)
 	}
@@ -75,7 +75,7 @@ func TestRegistry_DefaultNotLastRejected(t *testing.T) {
 	}))
 	r := newRegistry()
 	r.add(rt)
-	_, err := r.freeze(freezeOptions{})
+	_, _, err := r.freeze(freezeOptions{})
 	if err == nil || !strings.Contains(err.Error(), "unreachable") {
 		t.Fatalf("want an unreachable-case error, got %v", err)
 	}
@@ -88,7 +88,7 @@ func TestRegistry_UnconditionalNonDefaultCaseMakesLaterCasesUnreachable(t *testi
 	}))
 	r := newRegistry()
 	r.add(rt)
-	_, err := r.freeze(freezeOptions{})
+	_, _, err := r.freeze(freezeOptions{})
 	if err == nil || !strings.Contains(err.Error(), "unreachable") {
 		t.Fatalf("want an unreachable-case error, got %v", err)
 	}
@@ -100,7 +100,7 @@ func TestRegistry_MissingReplyRejected(t *testing.T) {
 	}))
 	r := newRegistry()
 	r.add(rt)
-	_, err := r.freeze(freezeOptions{})
+	_, _, err := r.freeze(freezeOptions{})
 	if err == nil || !strings.Contains(err.Error(), "no Reply") {
 		t.Fatalf("want a missing-reply error, got %v", err)
 	}
@@ -162,7 +162,7 @@ func TestRegistry_JoinedErrorIncludesEveryIndependentProblem(t *testing.T) {
 
 	r := newRegistry()
 	r.add(noCases, dupA, dupB)
-	_, err := r.freeze(freezeOptions{})
+	_, _, err := r.freeze(freezeOptions{})
 	if err == nil {
 		t.Fatal("expected an error")
 	}
@@ -183,7 +183,7 @@ func TestRegistry_OperationIDUniqueness(t *testing.T) {
 	}))
 	r := newRegistry()
 	r.add(one, two)
-	_, err := r.freeze(freezeOptions{})
+	_, _, err := r.freeze(freezeOptions{})
 	if err == nil || !strings.Contains(err.Error(), `operation id "dup"`) {
 		t.Fatalf("want an operation id conflict error, got %v", err)
 	}
@@ -197,7 +197,7 @@ func TestRegistry_Focus_OperationTagKeepsWholeOperation(t *testing.T) {
 	}))
 	r := newRegistry()
 	r.add(rt)
-	ops, err := r.freeze(freezeOptions{focus: []string{"checkout"}})
+	ops, _, err := r.freeze(freezeOptions{focus: []string{"checkout"}})
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -214,7 +214,7 @@ func TestRegistry_Focus_CaseTagKeepsOnlyMatchingCasesPlusDefault(t *testing.T) {
 	}))
 	r := newRegistry()
 	r.add(rt)
-	ops, err := r.freeze(freezeOptions{focus: []string{"checkout"}})
+	ops, _, err := r.freeze(freezeOptions{focus: []string{"checkout"}})
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -232,7 +232,7 @@ func TestRegistry_Focus_OperationWithNoMatchIsDroppedEntirely(t *testing.T) {
 	}))
 	r := newRegistry()
 	r.add(rt)
-	ops, err := r.freeze(freezeOptions{focus: []string{"nothing-matches"}})
+	ops, _, err := r.freeze(freezeOptions{focus: []string{"nothing-matches"}})
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -247,7 +247,7 @@ func TestRegistry_Focus_ProductionRejectsNonEmptyFocus(t *testing.T) {
 	}))
 	r := newRegistry()
 	r.add(rt)
-	_, err := r.freeze(freezeOptions{focus: []string{"x"}, production: true})
+	_, _, err := r.freeze(freezeOptions{focus: []string{"x"}, production: true})
 	if err == nil || !strings.Contains(err.Error(), "production") {
 		t.Fatalf("want a production-rejects-focus error, got %v", err)
 	}
@@ -264,7 +264,7 @@ func TestRegistry_Focus_WarnsWhenActive(t *testing.T) {
 	}))
 	r := newRegistry()
 	r.add(rt)
-	if _, err := r.freeze(freezeOptions{focus: []string{"only-me"}}); err != nil {
+	if _, _, err := r.freeze(freezeOptions{focus: []string{"only-me"}}); err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
 	if len(warned) != 1 || warned[0] != "only-me" {
@@ -315,7 +315,7 @@ func TestRegistry_RealisticRouteGraph(t *testing.T) {
 
 	r := newRegistry()
 	r.add(users, payments)
-	ops, err := r.freeze(freezeOptions{})
+	ops, _, err := r.freeze(freezeOptions{})
 	if err != nil {
 		t.Fatalf("unexpected error building a valid realistic graph: %v", err)
 	}
@@ -340,7 +340,7 @@ func TestRegistry_InvalidGraphNeverPanicsAndReturnsAccumulatedErrors(t *testing.
 	)
 	r := newRegistry()
 	r.add(broken)
-	_, err := r.freeze(freezeOptions{})
+	_, _, err := r.freeze(freezeOptions{})
 	if err == nil {
 		t.Fatal("expected accumulated errors")
 	}

@@ -185,7 +185,7 @@ func TestResolve_ReplyResponseHeadersDelayExclusiveWithBuilderMethods(t *testing
 			return ResponseValue{Status: http.StatusOK}, nil
 		})
 	})))
-	if _, err := r.freeze(freezeOptions{}); err == nil {
+	if _, _, err := r.freeze(freezeOptions{}); err == nil {
 		t.Fatal("want an error combining Headers with ReplyResponse")
 	}
 }
@@ -195,7 +195,7 @@ func TestResolve_InvalidStatusRejected(t *testing.T) {
 	r.add(Route("/x", GET(resolveTestSchema{}, func(m *Method[resolveTestSchema]) {
 		m.Default().Reply(70000, resolveTestBody{})
 	})))
-	if _, err := r.freeze(freezeOptions{}); err == nil {
+	if _, _, err := r.freeze(freezeOptions{}); err == nil {
 		t.Fatal("want an error for an out-of-range status")
 	}
 }
@@ -205,7 +205,7 @@ func TestResolve_NegativeDelayRejected(t *testing.T) {
 	r.add(Route("/x", GET(resolveTestSchema{}, func(m *Method[resolveTestSchema]) {
 		m.Default().Delay(-time.Second).Reply(http.StatusOK, resolveTestBody{})
 	})))
-	if _, err := r.freeze(freezeOptions{}); err == nil {
+	if _, _, err := r.freeze(freezeOptions{}); err == nil {
 		t.Fatal("want an error for a negative delay")
 	}
 }

@@ -17,6 +17,7 @@ type serverRuntime struct {
 	responseFields   ResponseFields
 	middleware       []DeliveryMiddleware
 	behavior         *behaviorRuntime
+	hooks            *hooksRuntime
 }
 
 // registerOperation installs exactly one gofi handler for def. gofi's own
@@ -66,6 +67,11 @@ func (rt *serverRuntime) handler(def *operationDefinition) gofi.HandlerFunc {
 		bound, err := def.bind(c)
 		if err != nil {
 			if rt.validationPolicy == ValidationErrorFallback && isRequestValidationFailure(err) {
+				rt.hooks.decide(DecisionEvent{
+					Kind:    DecisionFallback,
+					Request: DecisionRequest{Method: c.Method(), Path: c.Path()},
+					Detail:  "validation_fallback",
+				})
 				return rt.fallback.Serve(newRequestSnapshot(c), c)
 			}
 			// gofi's default error handler only special-cases *gofi.HTTPError;
@@ -82,21 +88,46 @@ func (rt *serverRuntime) handler(def *operationDefinition) gofi.HandlerFunc {
 		req := newRequestSnapshot(c)
 		result, err := resolveOperation(def, req, bound)
 		if err != nil {
-			return err
+			return rt.handleRuntimeError(err)
 		}
 		if result.kind == resolutionMiss {
+			rt.hooks.decide(DecisionEvent{
+				Kind:    DecisionFallback,
+				Request: DecisionRequest{Method: req.Method, Path: req.Path},
+				Detail:  "case_miss",
+			})
 			return rt.fallback.Serve(req, c)
 		}
+		rt.hooks.decide(DecisionEvent{
+			Kind:      DecisionMatch,
+			Request:   DecisionRequest{Method: req.Method, Path: req.Path},
+			Operation: result.operation,
+			Case:      result.caseMatch,
+			Detail:    "matched",
+		})
 
 		if err := rt.applyFaker(&result); err != nil {
-			return err
+			return rt.handleRuntimeError(newRuntimeError(ErrorFaker, result.operation, result.caseMatch, err))
 		}
 		if err := rt.applyResponseFields(req, &result); err != nil {
 			return err
 		}
 		ctx := buildDeliveryContext(newDeliveryControl(c), req, &result)
-		return chain(ctx)
+		if err := chain(ctx); err != nil {
+			if ctx.control.hasTerminalOwnership() {
+				rt.hooks.report(newRuntimeError(ErrorMiddleware, ctx.Operation, ctx.Case, err))
+				return nil
+			}
+			return rt.handleRuntimeError(newRuntimeError(ErrorMiddleware, ctx.Operation, ctx.Case, err))
+		}
+		return nil
 	}
+}
+
+func (rt *serverRuntime) handleRuntimeError(err error) error {
+	rerr := newRuntimeError(ErrorMiddleware, OperationMatch{}, CaseMatch{}, err)
+	rt.hooks.report(rerr)
+	return gofi.NewHTTPError(httpStatusForKind(rerr.Kind), publicMessageForKind(rerr.Kind))
 }
 
 // applyFaker resolves any FakedValue wrapper in result.response.Value using
@@ -194,13 +225,42 @@ func isRequestValidationFailure(err error) bool {
 // and hands it to fallback. A response a case deliberately sent with a 404
 // status is not affected: that path returns a nil error from c.Next(), so
 // this middleware only ever acts on gofi's own router-miss error.
-func notFoundMiddleware(fallback Fallback) gofi.MiddlewareFunc {
+func notFoundMiddleware(fallback Fallback, hooks *hooksRuntime) gofi.MiddlewareFunc {
 	return func(c gofi.Context) error {
 		err := c.Next()
 		var httpErr *gofi.HTTPError
 		if errors.As(err, &httpErr) && httpErr.Code == 404 {
+			hooks.decide(DecisionEvent{
+				Kind:    DecisionFallback,
+				Request: DecisionRequest{Method: c.Method(), Path: c.Path()},
+				Detail:  "router_not_found",
+			})
 			return fallback.Serve(newRequestSnapshot(c), c)
 		}
 		return err
+	}
+}
+
+func httpStatusForKind(kind ErrorKind) int {
+	switch kind {
+	case ErrorValidation, ErrorFieldOverride:
+		return 400
+	case ErrorUpstream:
+		return 502
+	default:
+		return 500
+	}
+}
+
+func publicMessageForKind(kind ErrorKind) string {
+	switch kind {
+	case ErrorValidation:
+		return "invalid request"
+	case ErrorFieldOverride:
+		return "invalid response field override"
+	case ErrorUpstream:
+		return "bad gateway"
+	default:
+		return "internal mock error"
 	}
 }

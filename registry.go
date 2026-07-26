@@ -117,6 +117,12 @@ type freezeOptions struct {
 	production bool
 }
 
+type freezeReport struct {
+	focusApplied bool
+	focus        []string
+	excludedOps  int
+}
+
 // FocusWarning is called once when Config.Focus filters the registry. Tests
 // may override it; the default writes nothing so pure package tests stay
 // quiet unless they opt in.
@@ -126,9 +132,10 @@ var FocusWarning = func(focus []string) {}
 // applies focus filtering, and returns the final immutable operation slice.
 // It never mutates r.operations in place; callers get back a fresh slice
 // safe for concurrent reads.
-func (r *registry) freeze(opts freezeOptions) ([]operationDefinition, error) {
+func (r *registry) freeze(opts freezeOptions) ([]operationDefinition, freezeReport, error) {
 	var errs []error
 	errs = append(errs, r.errs...)
+	var report freezeReport
 
 	ops := make([]operationDefinition, len(r.operations))
 	copy(ops, r.operations)
@@ -151,14 +158,18 @@ func (r *registry) freeze(opts freezeOptions) ([]operationDefinition, error) {
 			errs = append(errs, configFieldErr("focus", "Config.Focus must be empty in production mode"))
 		} else {
 			FocusWarning(opts.focus)
+			report.focusApplied = true
+			report.focus = cloneStrings(opts.focus)
+			before := len(ops)
 			ops = applyFocus(ops, opts.focus)
+			report.excludedOps = before - len(ops)
 		}
 	}
 
 	if len(errs) > 0 {
-		return nil, errors.Join(errs...)
+		return nil, report, errors.Join(errs...)
 	}
-	return ops, nil
+	return ops, report, nil
 }
 
 func validateNoDuplicateOperations(ops []operationDefinition) error {

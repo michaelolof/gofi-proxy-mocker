@@ -131,6 +131,7 @@ type behaviorRuntime struct {
 	sessionHeader string
 	prefixes      []behaviorPrefix
 	retry         retryState
+	onEvent       func(DecisionEvent)
 }
 
 func newBehaviorRuntime(config map[string]Behaviors, header string, sessionHeader string) (*behaviorRuntime, error) {
@@ -296,18 +297,23 @@ func (r *behaviorRuntime) middleware() DeliveryMiddleware {
 
 		switch directive.kind {
 		case behaviorDelay:
+			r.emit(ctx, "delay")
 			ctx.Response.Delay = directive.delay
 			return next(ctx)
 		case behaviorTimeout:
+			r.emit(ctx, "timeout")
 			return r.applyTimeout(ctx, cfg.timeout)
 		case behaviorReset:
+			r.emit(ctx, "reset")
 			return ctx.CloseConnection()
 		case behaviorFlaky:
+			r.emit(ctx, "flaky")
 			if cfg.flaky.random.Float64() < directive.rate {
 				return sendSyntheticFailure(ctx, resolveSyntheticFailure(cfg.flaky.failure, cfg.failure))
 			}
 			return next(ctx)
 		case behaviorRetry:
+			r.emit(ctx, "retry")
 			if r.retry.shouldFail(r.retryKey(ctx), directive.count) {
 				return sendSyntheticFailure(ctx, resolveSyntheticFailure(cfg.retry.failure, cfg.failure))
 			}
@@ -316,6 +322,19 @@ func (r *behaviorRuntime) middleware() DeliveryMiddleware {
 			return next(ctx)
 		}
 	}
+}
+
+func (r *behaviorRuntime) emit(ctx *DeliveryContext, detail string) {
+	if r == nil || r.onEvent == nil || ctx == nil || ctx.Request == nil {
+		return
+	}
+	r.onEvent(DecisionEvent{
+		Kind:      DecisionBehavior,
+		Request:   DecisionRequest{Method: ctx.Request.Method, Path: ctx.Request.Path},
+		Operation: ctx.Operation,
+		Case:      ctx.Case,
+		Detail:    detail,
+	})
 }
 
 func (r *behaviorRuntime) applyTimeout(ctx *DeliveryContext, cfg *frozenTimeoutBehavior) error {

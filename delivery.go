@@ -2,6 +2,7 @@ package mock
 
 import (
 	"errors"
+	"fmt"
 	"net"
 	"net/http"
 	"strings"
@@ -201,7 +202,14 @@ func chainDelivery(final DeliveryNext, middleware ...DeliveryMiddleware) Deliver
 				return err
 			}
 
-			err := current(ctx, guardedNext)
+			err := func() (err error) {
+				defer func() {
+					if r := recover(); r != nil {
+						err = fmt.Errorf("mock: middleware panicked: %v", r)
+					}
+				}()
+				return current(ctx, guardedNext)
+			}()
 			if err != nil {
 				return err
 			}

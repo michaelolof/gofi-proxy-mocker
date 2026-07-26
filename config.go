@@ -119,7 +119,9 @@ type Config struct {
 	Docs Docs
 
 	// Behaviors configures built-in header-driven fault behaviors by request
-	// path prefix. A nil/empty map disables them entirely.
+	// path prefix. A nil/empty map disables them entirely. Like response
+	// fields, these controls are meant for trusted local/test traffic rather
+	// than arbitrary public clients.
 	Behaviors map[string]Behaviors
 
 	// BehaviorHeader names the control header for built-in fault behaviors.
@@ -134,7 +136,8 @@ type Config struct {
 	Middleware []DeliveryMiddleware
 
 	// ResponseFields configures request-header-driven patching of selected
-	// response Body fields. Disabled by default.
+	// response Body fields. Disabled by default. This is intended for
+	// trusted local/test traffic rather than arbitrary public clients.
 	ResponseFields ResponseFields
 
 	// Faker is the server-level fake-data default, used only for an
@@ -153,6 +156,10 @@ type Config struct {
 	// ValidationErrors selects what happens when gofi's schema validation
 	// fails for a matched route.
 	ValidationErrors ValidationErrorPolicy
+
+	// Hooks receives optional warning/decision/error callbacks for startup
+	// and runtime observability. Nil hooks are ignored.
+	Hooks Hooks
 }
 
 func normalizeBehaviorHeader(header string) (string, error) {

@@ -68,18 +68,20 @@ type resolvedCase struct {
 // response value is deep-cloned so no two callers can ever observe or
 // mutate the same underlying data.
 func resolveOperation(def *operationDefinition, req *Request, bound any) (resolvedCase, error) {
+	op := OperationMatch{Method: def.key.method, Pattern: def.key.pattern, ID: def.info.ID, Tags: cloneStrings(def.info.Tags)}
 	for _, c := range def.cases {
-		matched, err := c.evaluate(req, bound)
+		caseMatch := CaseMatch{Name: c.name, Tags: cloneStrings(c.tags)}
+		matched, err := safeCaseEvaluate(c, req, bound)
 		if err != nil {
-			return resolvedCase{}, wrapCaseError(def.key, c.name, err)
+			return resolvedCase{}, newRuntimeError(ErrorPredicate, op, caseMatch, err)
 		}
 		if !matched {
 			continue
 		}
 
-		rv, err := c.respond(bound)
+		rv, err := safeCaseRespond(c, bound)
 		if err != nil {
-			return resolvedCase{}, wrapCaseError(def.key, c.name, err)
+			return resolvedCase{}, newRuntimeError(ErrorReply, op, caseMatch, err)
 		}
 		rv.Value = reflectutil.Clone(rv.Value)
 
@@ -92,8 +94,8 @@ func resolveOperation(def *operationDefinition, req *Request, bound any) (resolv
 
 		return resolvedCase{
 			kind:          resolutionMatch,
-			operation:     OperationMatch{Method: def.key.method, Pattern: def.key.pattern, ID: def.info.ID, Tags: def.info.Tags},
-			caseMatch:     CaseMatch{Name: c.name, Tags: c.tags},
+			operation:     op,
+			caseMatch:     caseMatch,
 			response:      rv,
 			fields:        fields,
 			fakerPolicies: fakerPolicies,
@@ -102,8 +104,22 @@ func resolveOperation(def *operationDefinition, req *Request, bound any) (resolv
 	return resolvedCase{kind: resolutionMiss}, nil
 }
 
-func wrapCaseError(key operationKey, caseName string, err error) error {
-	return fmt.Errorf("%s %s: case %q: %w", key.method, key.pattern, caseName, err)
+func safeCaseEvaluate(c caseDefinition, req *Request, bound any) (matched bool, err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			err = fmt.Errorf("mock: predicate panicked: %v", r)
+		}
+	}()
+	return c.evaluate(req, bound)
+}
+
+func safeCaseRespond(c caseDefinition, bound any) (rv ResponseValue, err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			err = fmt.Errorf("mock: reply panicked: %v", r)
+		}
+	}()
+	return c.respond(bound)
 }
 
 // waitDelay blocks for d, or until ctx is done, whichever comes first. The

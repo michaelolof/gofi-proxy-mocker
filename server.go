@@ -25,6 +25,11 @@ type Server struct {
 	responseFields   ResponseFields
 	middleware       []DeliveryMiddleware
 	behaviors        *behaviorRuntime
+	hooks            *hooksRuntime
+	docs             Docs
+	focus            []string
+	focusExcludedOps int
+	production       bool
 
 	mu       sync.Mutex
 	addr     Address
@@ -39,34 +44,39 @@ type Server struct {
 // Start; New never binds a socket itself.
 func New(config Config, routes ...Routes) (*Server, error) {
 	var err error
+	var errs []error
 	config.ResponseFields, err = normalizeResponseFieldsConfig(config.ResponseFields)
 	if err != nil {
-		return nil, err
+		errs = append(errs, err)
 	}
 	if config.Production && config.ResponseFields.Enabled {
-		return nil, configFieldErr("responseFields", "Config.ResponseFields must be disabled in production mode")
+		errs = append(errs, configFieldErr("responseFields", "Config.ResponseFields must be disabled in production mode"))
 	}
 	config.BehaviorHeader, err = normalizeBehaviorHeader(config.BehaviorHeader)
 	if err != nil {
-		return nil, err
+		errs = append(errs, err)
 	}
 	config.BehaviorSessionHeader, err = normalizeBehaviorSessionHeader(config.BehaviorSessionHeader)
 	if err != nil {
-		return nil, err
+		errs = append(errs, err)
 	}
 	if config.Production && len(config.Behaviors) > 0 {
-		return nil, configFieldErr("behaviors", "Config.Behaviors must be disabled in production mode")
+		errs = append(errs, configFieldErr("behaviors", "Config.Behaviors must be disabled in production mode"))
 	}
+	hooks := newHooksRuntime(config.Hooks)
 
 	r := newRegistry()
 	r.add(routes...)
-	ops, err := r.freeze(freezeOptions{
+	ops, report, err := r.freeze(freezeOptions{
 		basePath:   config.BasePath,
 		focus:      config.Focus,
 		production: config.Production,
 	})
 	if err != nil {
-		return nil, err
+		errs = append(errs, err)
+	}
+	if report.focusApplied {
+		hooks.warn(fmt.Sprintf("mock focus active: selectors=%v excluded_operations=%d", report.focus, report.excludedOps))
 	}
 
 	fallback := config.Fallback
@@ -74,11 +84,14 @@ func New(config Config, routes ...Routes) (*Server, error) {
 		fallback = defaultFallback()
 	}
 	if err := registerFakeProviders(config.Faker.Providers); err != nil {
-		return nil, err
+		errs = append(errs, err)
 	}
 	behaviors, err := newBehaviorRuntime(config.Behaviors, config.BehaviorHeader, config.BehaviorSessionHeader)
 	if err != nil {
-		return nil, err
+		errs = append(errs, err)
+	}
+	if behaviors != nil {
+		behaviors.onEvent = hooks.decide
 	}
 
 	fs := gofi.NewFasthttpServer()
@@ -86,7 +99,7 @@ func New(config Config, routes ...Routes) (*Server, error) {
 
 	disabled := false
 	router.Configure(gofi.Config{MethodNotAllowed: &disabled})
-	router.Use(notFoundMiddleware(fallback))
+	router.Use(notFoundMiddleware(fallback, hooks))
 
 	rt := &serverRuntime{
 		fallback:         fallback,
@@ -95,21 +108,21 @@ func New(config Config, routes ...Routes) (*Server, error) {
 		responseFields:   config.ResponseFields,
 		middleware:       cloneMiddleware(config.Middleware),
 		behavior:         behaviors,
+		hooks:            hooks,
 	}
-	var errs []error
 	for i := range ops {
 		if err := registerOperation(router, &ops[i], rt); err != nil {
 			errs = append(errs, err)
 		}
 	}
-	if len(errs) > 0 {
-		return nil, errors.Join(errs...)
-	}
 
 	if config.Docs.Enabled {
 		if err := registerDocs(router, config.Docs, ops); err != nil {
-			return nil, err
+			errs = append(errs, err)
 		}
+	}
+	if len(errs) > 0 {
+		return nil, errors.Join(errs...)
 	}
 
 	return &Server{
@@ -122,6 +135,11 @@ func New(config Config, routes ...Routes) (*Server, error) {
 		responseFields:   config.ResponseFields,
 		middleware:       cloneMiddleware(config.Middleware),
 		behaviors:        behaviors,
+		hooks:            hooks,
+		docs:             config.Docs,
+		focus:            cloneStrings(report.focus),
+		focusExcludedOps: report.excludedOps,
+		production:       config.Production,
 		addr:             Address(config.Address),
 	}, nil
 }
@@ -235,7 +253,7 @@ func (s *Server) Mount(router gofi.Router, options ...MountOption) error {
 	}
 
 	if opts.globalFallback {
-		router.Use(notFoundMiddleware(s.fallback))
+		router.Use(notFoundMiddleware(s.fallback, s.hooks))
 	}
 
 	rt := &serverRuntime{
@@ -245,6 +263,7 @@ func (s *Server) Mount(router gofi.Router, options ...MountOption) error {
 		responseFields:   s.responseFields,
 		middleware:       cloneMiddleware(s.middleware),
 		behavior:         s.behaviors,
+		hooks:            s.hooks,
 	}
 	var errs []error
 	for i := range s.ops {

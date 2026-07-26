@@ -21,7 +21,7 @@ func compileOne(t *testing.T, rt Routes) []operationDefinition {
 	t.Helper()
 	r := newRegistry()
 	r.add(rt)
-	ops, err := r.freeze(freezeOptions{})
+	ops, _, err := r.freeze(freezeOptions{})
 	if err != nil {
 		t.Fatalf("unexpected freeze error: %v", err)
 	}
@@ -33,7 +33,7 @@ func TestPathJoining_NestedGroupsAndBasePath(t *testing.T) {
 
 	r := newRegistry()
 	r.add(rt)
-	ops, err := r.freeze(freezeOptions{basePath: "/mock"})
+	ops, _, err := r.freeze(freezeOptions{basePath: "/mock"})
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -85,7 +85,7 @@ func TestPathJoining_CurlyBraceSugarNormalizesToColon(t *testing.T) {
 func TestPathJoining_CatchAllMustBeLastSegment(t *testing.T) {
 	r := newRegistry()
 	r.add(Route("/files/*path/extra", GET(routeTestSchema{}, okReply)))
-	if _, err := r.freeze(freezeOptions{}); err == nil {
+	if _, _, err := r.freeze(freezeOptions{}); err == nil {
 		t.Fatal("expected an error for a non-terminal catch-all")
 	}
 }
@@ -93,7 +93,7 @@ func TestPathJoining_CatchAllMustBeLastSegment(t *testing.T) {
 func TestPathJoining_DuplicateParamNameRejected(t *testing.T) {
 	r := newRegistry()
 	r.add(Route("/users/:id/orders/:id", GET(routeTestSchema{}, okReply)))
-	if _, err := r.freeze(freezeOptions{}); err == nil {
+	if _, _, err := r.freeze(freezeOptions{}); err == nil {
 		t.Fatal("expected an error for a duplicate parameter name")
 	}
 }
@@ -156,7 +156,7 @@ func TestRoutes_ReusableDomainFunction(t *testing.T) {
 
 	r := newRegistry()
 	r.add(usersRoutes())
-	ops, err := r.freeze(freezeOptions{})
+	ops, _, err := r.freeze(freezeOptions{})
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -168,13 +168,13 @@ func TestRoutes_ReusableDomainFunction(t *testing.T) {
 func TestRoutes_NilEntriesAreConfigurationErrorsNotPanics(t *testing.T) {
 	r := newRegistry()
 	r.add(nil)
-	if _, err := r.freeze(freezeOptions{}); err == nil {
+	if _, _, err := r.freeze(freezeOptions{}); err == nil {
 		t.Fatal("expected an error for a nil Routes value")
 	}
 
 	r2 := newRegistry()
 	r2.add(Route("/x", nil))
-	if _, err := r2.freeze(freezeOptions{}); err == nil {
+	if _, _, err := r2.freeze(freezeOptions{}); err == nil {
 		t.Fatal("expected an error for a nil RouteMethod value")
 	}
 }
