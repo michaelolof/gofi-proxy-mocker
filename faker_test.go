@@ -673,7 +673,12 @@ func TestFaker_Pipeline_StaticReplyUnknownPathRejectedAtStartup(t *testing.T) {
 }
 
 func TestFaker_Pipeline_DynamicReplyUnknownPathFailsAtRequestTime(t *testing.T) {
-	s := newTestServer(t, Config{}, Route("/x", GET(fakerPipelineSchema{}, func(m *Method[fakerPipelineSchema]) {
+	var got *RuntimeError
+	s := newTestServer(t, Config{
+		Hooks: Hooks{
+			Error: func(err *RuntimeError) { got = err },
+		},
+	}, Route("/x", GET(fakerPipelineSchema{}, func(m *Method[fakerPipelineSchema]) {
 		m.Fake(ZeroValues(Only("Missing")))
 		m.Default().ReplyFunc(http.StatusOK, func(*fakerPipelineSchema) (any, error) {
 			return fakerPipelineOK{Body: fakerTestUser{}}, nil
@@ -684,8 +689,11 @@ func TestFaker_Pipeline_DynamicReplyUnknownPathFailsAtRequestTime(t *testing.T) 
 	if err != nil {
 		t.Fatalf("unexpected transport error: %v", err)
 	}
-	if resp.StatusCode != http.StatusInternalServerError || !strings.Contains(string(resp.Body), "unknown field") {
-		t.Fatalf("want runtime validation surfaced as 500 with path error, got %d: %s", resp.StatusCode, resp.Body)
+	if resp.StatusCode != http.StatusInternalServerError || !strings.Contains(string(resp.Body), "internal mock error") {
+		t.Fatalf("want stable redacted runtime 500, got %d: %s", resp.StatusCode, resp.Body)
+	}
+	if got == nil || !strings.Contains(got.Error(), "unknown field") {
+		t.Fatalf("want runtime hook to retain the unknown field cause, got %v", got)
 	}
 }
 

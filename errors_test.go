@@ -180,7 +180,7 @@ func TestWS10_FocusWarningsDecisionHooksAndInspection(t *testing.T) {
 	if !inspect.Focus.Active || inspect.Focus.ExcludedOps != 1 {
 		t.Fatalf("unexpected focus inspection: %+v", inspect.Focus)
 	}
-	if inspect.Docs.Path != "/docs" || !inspect.Docs.Enabled {
+	if inspect.Docs.Path != "/docs" || inspect.Docs.SpecPath != "/docs/q/openapi" || !inspect.Docs.Enabled {
 		t.Fatalf("unexpected docs inspection: %+v", inspect.Docs)
 	}
 	if !inspect.Unsafe.Focus || !inspect.Unsafe.Behaviors || inspect.Unsafe.ResponseFields {

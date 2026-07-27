@@ -1,6 +1,8 @@
 package mock
 
-// Read-only inspection of the frozen registry for tooling/tests.
+import "strings"
+
+// Inspection is a read-only snapshot of the compiled mock server.
 
 type Inspection struct {
 	Operations []OperationInspection
@@ -10,6 +12,7 @@ type Inspection struct {
 	Unsafe     UnsafeInspection
 }
 
+// OperationInspection describes one compiled operation.
 type OperationInspection struct {
 	Method     string
 	Pattern    string
@@ -21,12 +24,14 @@ type OperationInspection struct {
 	Cases      []CaseInspection
 }
 
+// CaseInspection describes one compiled case.
 type CaseInspection struct {
 	Name      string
 	Tags      []string
 	IsDefault bool
 }
 
+// FocusInspection describes the compiled focus state.
 type FocusInspection struct {
 	Active      bool
 	Selectors   []string
@@ -34,17 +39,22 @@ type FocusInspection struct {
 	Production  bool
 }
 
+// DocsInspection describes docs-serving state.
 type DocsInspection struct {
-	Enabled bool
-	Path    string
+	Enabled  bool
+	Path     string
+	SpecPath string
 }
 
+// UnsafeInspection describes which request-controlled unsafe features are enabled.
 type UnsafeInspection struct {
 	ResponseFields bool
 	Behaviors      bool
 	Focus          bool
 }
 
+// Inspect returns a read-only snapshot of the compiled operations and
+// enabled features.
 func (s *Server) Inspect() Inspection {
 	if s == nil {
 		return Inspection{}
@@ -60,8 +70,9 @@ func (s *Server) Inspect() Inspection {
 		},
 		Fallback: fallbackKind(s.fallback),
 		Docs: DocsInspection{
-			Enabled: s.docs.Enabled,
-			Path:    docsPath(s.docs),
+			Enabled:  s.docs.Enabled,
+			Path:     docsPath(s.docs),
+			SpecPath: docsSpecPath(s.docs),
 		},
 		Unsafe: UnsafeInspection{
 			ResponseFields: s.responseFields.Enabled,
@@ -117,4 +128,27 @@ func docsPath(d Docs) string {
 		return "/docs"
 	}
 	return d.Path
+}
+
+func docsSpecPath(d Docs) string {
+	if !d.Enabled {
+		return ""
+	}
+	if d.Gofi != nil && len(d.Gofi.Views) > 0 {
+		if d.Gofi.Views[0].DocsPath != "" {
+			return d.Gofi.Views[0].DocsPath
+		}
+		return pathJoinDocSpec(d.Gofi.Views[0].RoutePrefix)
+	}
+	if d.SpecPath != "" {
+		return d.SpecPath
+	}
+	return pathJoinDocSpec(docsPath(d))
+}
+
+func pathJoinDocSpec(prefix string) string {
+	if prefix == "" {
+		prefix = "/docs"
+	}
+	return strings.TrimRight(prefix, "/") + docsSpecSuffix
 }

@@ -33,6 +33,8 @@ type ResponseFields struct {
 	MaxBytes int
 }
 
+// Behaviors configures built-in request-header-triggered fault behaviors
+// for one matched path prefix.
 type Behaviors struct {
 	Failure *SyntheticFailure
 	Delay   *DelayBehavior
@@ -42,41 +44,55 @@ type Behaviors struct {
 	Retry   *RetryBehavior
 }
 
+// SyntheticFailure is the status/header/body payload a behavior may return
+// instead of continuing to normal mock delivery.
 type SyntheticFailure struct {
 	Status  int
 	Headers http.Header
 	Value   any
 }
 
+// DelayBehavior configures the delay behavior's default and upper bound.
 type DelayBehavior struct {
 	Default time.Duration
 	Max     time.Duration
 }
 
+// TimeoutMode selects how timeout behavior ends the connection.
 type TimeoutMode string
 
 const (
-	TimeoutHang  TimeoutMode = "hang"
+	// TimeoutHang keeps the connection open without a response until the
+	// client gives up or the server shuts down.
+	TimeoutHang TimeoutMode = "hang"
+	// TimeoutClose closes the connection after the configured timeout.
 	TimeoutClose TimeoutMode = "close"
 )
 
+// TimeoutBehavior configures connection hang/close behavior after a delay.
 type TimeoutBehavior struct {
 	Mode  TimeoutMode
 	After time.Duration
 }
 
+// ResetBehavior enables connection-reset behavior for the matched prefix.
 type ResetBehavior struct{}
 
+// RandomSource supplies randomness for FlakyBehavior. A custom source makes
+// tests deterministic.
 type RandomSource interface {
 	Float64() float64
 }
 
+// FlakyBehavior fails a percentage of requests before normal mock delivery.
 type FlakyBehavior struct {
 	Rate    float64
 	Failure *SyntheticFailure
 	Random  RandomSource
 }
 
+// RetryBehavior fails the first Count attempts, then allows normal mock
+// delivery for that retry key.
 type RetryBehavior struct {
 	Count   int
 	Failure *SyntheticFailure

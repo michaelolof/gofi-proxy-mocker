@@ -98,6 +98,34 @@ func TestDocs_UIAndSpecRoutesAreServed(t *testing.T) {
 	}
 }
 
+func TestDocs_CustomSpecPathIsServedIndependentlyFromUIPath(t *testing.T) {
+	s := newTestServer(t, Config{
+		Docs: Docs{
+			Enabled:  true,
+			Title:    "Test API",
+			Version:  "1.0",
+			Path:     "/reference",
+			SpecPath: "/openapi.json",
+		},
+	}, Route("/x", GET(gofiTestSchema{}, replyFrom("x"))))
+
+	uiResp, err := s.router.Test(gofi.TestOptions{Method: http.MethodGet, Path: "/reference"})
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if uiResp.StatusCode != http.StatusOK || !strings.Contains(string(uiResp.Body), "/openapi.json") {
+		t.Fatalf("want docs UI served at /reference and pointing at /openapi.json, got status=%d body=%s", uiResp.StatusCode, firstN(string(uiResp.Body), 120))
+	}
+
+	specResp, err := s.router.Test(gofi.TestOptions{Method: http.MethodGet, Path: "/openapi.json"})
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if specResp.StatusCode != http.StatusOK || !strings.Contains(string(specResp.Body), `"/x"`) {
+		t.Fatalf("want the JSON spec served at /openapi.json and to include /x, got status=%d body=%s", specResp.StatusCode, specResp.Body)
+	}
+}
+
 func TestDocs_UITemplateSelection(t *testing.T) {
 	cases := []struct {
 		ui       DocsUI
@@ -130,6 +158,15 @@ func TestDocs_PathCollisionWithMockRouteIsRejected(t *testing.T) {
 	}, Route("/docs", GET(gofiTestSchema{}, replyFrom("x"))))
 	if err == nil {
 		t.Fatal("want a deterministic error when a mock route collides with the docs path")
+	}
+}
+
+func TestDocs_SpecPathCollisionWithMockRouteIsRejected(t *testing.T) {
+	_, err := New(Config{
+		Docs: Docs{Enabled: true, Path: "/docs", SpecPath: "/openapi.json"},
+	}, Route("/openapi.json", GET(gofiTestSchema{}, replyFrom("x"))))
+	if err == nil {
+		t.Fatal("want a deterministic error when a mock route collides with the spec path")
 	}
 }
 

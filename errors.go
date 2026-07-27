@@ -38,19 +38,30 @@ func configFieldErr(field, message string) error {
 	return &ConfigurationError{Field: field, Message: message}
 }
 
+// ErrorKind classifies runtime and configuration-adjacent failures.
 type ErrorKind string
 
 const (
+	// ErrorConfiguration identifies startup/configuration failures.
 	ErrorConfiguration ErrorKind = "configuration"
-	ErrorValidation    ErrorKind = "request_validation"
-	ErrorPredicate     ErrorKind = "predicate"
-	ErrorReply         ErrorKind = "reply"
-	ErrorFaker         ErrorKind = "faker"
+	// ErrorValidation identifies request schema validation failures.
+	ErrorValidation ErrorKind = "request_validation"
+	// ErrorPredicate identifies predicate callback failures.
+	ErrorPredicate ErrorKind = "predicate"
+	// ErrorReply identifies reply callback failures.
+	ErrorReply ErrorKind = "reply"
+	// ErrorFaker identifies faker generation failures.
+	ErrorFaker ErrorKind = "faker"
+	// ErrorFieldOverride identifies response-field patch failures.
 	ErrorFieldOverride ErrorKind = "response_fields"
-	ErrorMiddleware    ErrorKind = "middleware"
-	ErrorUpstream      ErrorKind = "upstream"
+	// ErrorMiddleware identifies delivery middleware failures.
+	ErrorMiddleware ErrorKind = "middleware"
+	// ErrorUpstream identifies proxy/upstream failures.
+	ErrorUpstream ErrorKind = "upstream"
 )
 
+// RuntimeError carries stable operation/case identity for a request-time
+// failure.
 type RuntimeError struct {
 	Kind      ErrorKind
 	Operation OperationMatch
@@ -92,20 +103,26 @@ func newRuntimeError(kind ErrorKind, op OperationMatch, c CaseMatch, err error) 
 	return &RuntimeError{Kind: kind, Operation: op, Case: c, Err: err}
 }
 
+// Hooks receives optional startup and runtime observability callbacks.
 type Hooks struct {
 	Warning  func(string)
 	Decision func(DecisionEvent)
 	Error    func(*RuntimeError)
 }
 
+// DecisionKind identifies a non-error runtime routing/delivery decision.
 type DecisionKind string
 
 const (
-	DecisionMatch    DecisionKind = "match"
+	// DecisionMatch reports a matched operation/case.
+	DecisionMatch DecisionKind = "match"
+	// DecisionFallback reports a fallback selection.
 	DecisionFallback DecisionKind = "fallback"
+	// DecisionBehavior reports a built-in behavior taking effect.
 	DecisionBehavior DecisionKind = "behavior"
 )
 
+// DecisionEvent describes one routing or behavior decision.
 type DecisionEvent struct {
 	Kind      DecisionKind
 	Request   DecisionRequest
@@ -114,6 +131,7 @@ type DecisionEvent struct {
 	Detail    string
 }
 
+// DecisionRequest is the request identity attached to a DecisionEvent.
 type DecisionRequest struct {
 	Method string
 	Path   string

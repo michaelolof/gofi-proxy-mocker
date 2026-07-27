@@ -284,6 +284,28 @@ func (s *Server) OpenAPISpec(opts ...gofi.DocsOptions) gofi.Docs {
 	return gofi.OpenAPISpec(s.router, o)
 }
 
+// Test dispatches an in-memory request through this server's full standalone
+// pipeline and records the response, without binding a socket. It runs exactly
+// what a live request would: gofi schema binding/validation, ordered case
+// matching, fallback on miss (including method-miss, since standalone mode
+// disables gofi's 405), faker, response-field patching, delivery middleware,
+// and built-in behaviors.
+//
+// It mirrors gofi's Router.Test signature so callers can reuse the familiar
+// gofi.TestOptions / gofi.InjectResponse shapes:
+//
+//	resp, err := server.Test(gofi.TestOptions{Method: "GET", Path: "/users/42"})
+//	// resp.StatusCode, resp.HeaderMap, resp.Body
+//
+// Test is independent of Listen/Start/Close: it works before the server is
+// started and after it is closed, since it dispatches through the route tree
+// directly rather than through the network server.
+func (s *Server) Test(opts gofi.TestOptions) (*gofi.InjectResponse, error) {
+	return s.router.Test(opts)
+}
+
+// ResetBehaviorState clears in-memory built-in behavior state, currently
+// the retry counters.
 func (s *Server) ResetBehaviorState() {
 	if s == nil || s.behaviors == nil {
 		return
